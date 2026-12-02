@@ -183,6 +183,7 @@ namespace SmeltLauncher
         {
             int offset = -AutoScrollPosition.Y, cols = Columns, cell = CellWidth;
             int first = offset / Row * cols, end = Math.Min(items.Count, ((offset + Height) / Row + 1) * cols);
+            cache.SetViewport(Math.Max(0,end-first));
             for (int i = first; i < end; i++)
             {
                 var c = items[i];
@@ -190,7 +191,7 @@ namespace SmeltLauncher
                 var box = new Rectangle(x, y, w, Row - Gap);
                 using (var brush = new SolidBrush(PaintKit.Surface)) e.Graphics.FillRectangle(brush, box);
                 PaintKit.Art(e.Graphics, new Rectangle(x, y, w, 100),
-                             cache.Economy || i - first >= 18 ? null : cache.Get(c.Cover), c.Title, initials);
+                             cache.Economy ? null : cache.Get(c.Cover), c.Title, initials);
                 PaintKit.Text(e.Graphics, c.Title, heading, new Rectangle(x + 10, y + 103, w - 20, 26), Color.White);
                 PaintKit.Text(e.Graphics, c.Subtitle, Font, new Rectangle(x + 10, y + 129, w - 20, 21),
                               PaintKit.Soft);

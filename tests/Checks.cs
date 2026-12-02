@@ -255,6 +255,7 @@ namespace SmeltLauncher
             using (var l = new Launcher(root, transport, false, u => opened = u))
             {
                 l.Show();
+                await Covers(Path.Combine(root,"cache-test"));
                 Application.DoEvents();
                 Check(Field<List<DownloadRecord>>(l, "records").Count == 1, "Alpha 0.1 state migration");
                 await(Task) Call(l, "RefreshCatalog");

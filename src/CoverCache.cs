@@ -17,20 +17,57 @@ namespace SmeltLauncher
     sealed class CoverCache : IDisposable
     {
         readonly string directory;
-        readonly HttpClient http =
-            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) {
-                Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 8 * 1024 * 1024
-            };
+        readonly HttpClient http;
         readonly Dictionary<string, Bitmap> images = new Dictionary<string, Bitmap>();
         readonly LinkedList<string> order = new LinkedList<string>();
         readonly Dictionary<string, DateTime> failures = new Dictionary<string, DateTime>();
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         public event Action Changed;
-        public bool Economy;
-        bool busy, disposed;
-        public CoverCache(string directory)
+        int visibleCards;
+        bool economy, busy, disposed;
+        public bool Economy
+        {
+            get { return economy; }
+            set { economy = value; Trim(); }
+        }
+        public CoverCache(string directory, HttpMessageHandler transport = null)
         {
             this.directory = directory;
+            http = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            {
+                Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 8 * 1024 * 1024
+            };
+        }
+        public void SetViewport(int cards)
+        {
+            visibleCards = cards;
+            Trim();
+        }
+        int Capacity { get { return Economy ? 3 : Math.Max(12, visibleCards + 2); } }
+        void Trim()
+        {
+            while (order.Count > Capacity)
+            {
+                string oldest = order.First.Value;
+                order.RemoveFirst();
+                images[oldest].Dispose();
+                images.Remove(oldest);
+            }
+        }
+        static Bitmap Fit(Image image, int width)
+        {
+            double scale = Math.Min(1, Math.Min((double)width / image.Width, (width * 0.69) / image.Height));
+            var result = new Bitmap(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
+            try
+            {
+                using (var g=Graphics.FromImage(result))
+                {
+                    g.InterpolationMode=InterpolationMode.HighQualityBilinear;
+                    g.DrawImage(image,new Rectangle(Point.Empty,result.Size));
+                }
+                return result;
+            }
+            catch { result.Dispose(); throw; }
         }
 
         public Image Get(string address)
@@ -57,6 +94,8 @@ namespace SmeltLauncher
         async void Fetch(string key, Uri uri)
         {
             busy = true;
+            // Keep total decoded pixels bounded as the number of visible cards grows.
+            int width = Math.Min(700, (int)Math.Sqrt(6000000.0 / (Capacity * 0.69)));
             try
             {
                 Bitmap bitmap = await Task.Run(async delegate {
@@ -70,7 +109,7 @@ namespace SmeltLauncher
                     {
                         try
                         {
-                            using (var cached = new Bitmap(path)) return new Bitmap(cached);
+                            using (var cached = new Bitmap(path)) return Fit(cached, width);
                         }
                         catch (ArgumentException)
                         {
@@ -85,16 +124,9 @@ namespace SmeltLauncher
                         {
                             if ((long)source.Width * source.Height > 16000000)
                                 throw new IOException("Capa muito grande.");
-                            double scale = Math.Min(1, Math.Min(700.0 / source.Width, 480.0 / source.Height));
-                            var thumb = new Bitmap(Math.Max(1, (int)(source.Width * scale)),
-                                                   Math.Max(1, (int)(source.Height * scale)));
+                            var thumb = Fit(source,width);
                             try
                             {
-                                using (var g = Graphics.FromImage(thumb))
-                                {
-                                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                                    g.DrawImage(source, new Rectangle(0, 0, thumb.Width, thumb.Height));
-                                }
                                 if (response.Headers.CacheControl == null || !response.Headers.CacheControl.NoStore)
                                 {
                                     thumb.Save(path, ImageFormat.Jpeg);
@@ -121,13 +153,7 @@ namespace SmeltLauncher
                 }
                 images[key] = bitmap;
                 order.AddLast(key);
-                while (order.Count > (Economy ? 6 : 20))
-                {
-                    string oldest = order.First.Value;
-                    order.RemoveFirst();
-                    images[oldest].Dispose();
-                    images.Remove(oldest);
-                }
+                Trim();
             }
             catch (Exception)
             {
