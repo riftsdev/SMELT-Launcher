@@ -54,7 +54,7 @@ namespace SmeltLauncher {
    FormClosed+=(s,e)=>{api.Dispose();art.Dispose();};
   }
   void SetStatus(string s){status.Text=s;}
-  internal static bool IsId(string id){return id!=null&&Regex.IsMatch(id,"\A[A-Za-z0-9-]{1,100}\z");}
+  internal static bool IsId(string id){return id!=null&&Regex.IsMatch(id,@"\A[A-Za-z0-9-]{1,100}\z");}
   void Browser(string url){Uri u;if(!Uri.TryCreate(url,UriKind.Absolute,out u)||u.Scheme!="https"||u.Host!="smelt.kg-digital-studio.workers.dev")return;try{Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}catch(Exception e){SetStatus(e.Message);}}
   void BrowserFolder(string dir){try{Directory.CreateDirectory(dir);Process.Start(new ProcessStartInfo(dir){UseShellExecute=true});}catch(Exception e){SetStatus(e.Message);}}
   async Task<T> Call<T>(string path,bool post=false,string auth=null){using(var req=new HttpRequestMessage(post?HttpMethod.Post:HttpMethod.Get,BaseUrl+path)){if(post)req.Content=new StringContent("{}",Encoding.UTF8,"application/json");if(!String.IsNullOrEmpty(auth))req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",auth);using(var r=await api.SendAsync(req)){var body=await r.Content.ReadAsStringAsync();if(!r.IsSuccessStatusCode)throw new HttpRequestException("SMELT respondeu HTTP "+(int)r.StatusCode);return json.Deserialize<T>(body);}}}
