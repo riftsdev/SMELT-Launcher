@@ -23,7 +23,7 @@ namespace SmeltLauncher {
             ct.ThrowIfCancellationRequested();var response=handle(request);response.RequestMessage=request;return Task.FromResult(response);
         }
     }
-    static class Checks {
+    static partial class Checks {
         static int count;
         static void Check(bool ok,string label){if(!ok)throw new Exception("FAILED: "+label);Console.WriteLine("PASS "+label);count++;}
         static void Reject(Action fn,string label){try{fn();}catch(InvalidDataException){Check(true,label);return;}throw new Exception("Accepted: "+label);}
@@ -83,7 +83,7 @@ namespace SmeltLauncher {
             Reject(()=>Packages.Extract(zip,outdir),"archive traversal rejected");
             Packages.RemoveTree(outdir);Check(!Directory.Exists(outdir),"managed uninstall");
         }
-        static void Client(string root) {
+        static async Task Client(string root) {
             string device=new string('a',64);Directory.CreateDirectory(root);
             File.WriteAllBytes(Path.Combine(root,"device.bin"),ProtectedData.Protect(Encoding.UTF8.GetBytes(device),null,DataProtectionScope.CurrentUser));
             var dl=Path.Combine(root,"Downloads","test");Directory.CreateDirectory(dl);File.WriteAllText(Path.Combine(dl,"legacy.zip"),"legacy");
@@ -101,9 +101,9 @@ namespace SmeltLauncher {
             using(var l=new Launcher(root,transport,false)) {
                 l.Show();Application.DoEvents();
                 Check(Field<List<DownloadRecord>>(l,"records").Count==1,"Alpha 0.1 state migration");
-                ((Task)Call(l,"RefreshCatalog")).GetAwaiter().GetResult();
-                ((Task)Call(l,"Sync",true)).GetAwaiter().GetResult();Check(Field<User>(l,"player")==null,"pending device");
-                pending=false;((Task)Call(l,"Sync",true)).GetAwaiter().GetResult();
+                await (Task)Call(l,"RefreshCatalog");
+                await (Task)Call(l,"Sync",true);Check(Field<User>(l,"player")==null,"pending device");
+                pending=false;await (Task)Call(l,"Sync",true);
                 Check(bearer&&Field<User>(l,"player").username=="player"&&Field<List<Game>>(l,"favorites").Count==1,"DPAPI token and authorized collection sync");
                 Call(l,"Switch","library");Check(Field<Feature>(l,"hero").Card.Id=="test","library card selection");
                 Field<TextBox>(l,"search").Text="unmatched";Check(Field<Feature>(l,"hero").Card==null,"filtered empty state");
@@ -111,16 +111,30 @@ namespace SmeltLauncher {
                 using(var bitmap=new Bitmap(l.Width,l.Height))l.DrawToBitmap(bitmap,l.ClientRectangle);
                 Check(Field<CardGrid>(l,"grid").ClientSize.Width>350,"compact library layout");
                 Check(Launcher.VersionStatus(Game(),"0.1","Baixado").Contains("Nova versão"),"version change detection");
-                ((Task)Call(l,"Disconnect")).GetAwaiter().GetResult();Check(revoked&&!File.Exists(Path.Combine(root,"device.bin"))&&Field<List<Game>>(l,"favorites").Count==0,"device revocation and local logout");
+                await (Task)Call(l,"Disconnect");Check(revoked&&!File.Exists(Path.Combine(root,"device.bin"))&&Field<List<Game>>(l,"favorites").Count==0,"device revocation and local logout");
                 l.Close();
             }
         }
-        [STAThread] static int Main(){
+        static void Pump(Func<Task> work) {
+            Exception failure=null;
+            using(var context=new ApplicationContext()){
+                EventHandler run=null;
+                run=async delegate{
+                    Application.Idle-=run;
+                    try{await work();}catch(Exception ex){failure=ex;}finally{context.ExitThread();}
+                };
+                Application.Idle+=run;Application.Run(context);
+            }
+            if(failure!=null)throw new Exception("Windows client test",failure);
+        }
+        [STAThread] static int Main(string[] args){
             var dir=Path.Combine(Path.GetTempPath(),"SMELT-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
             try {
-                Application.EnableVisualStyles();
+                System.Net.ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+                Application.EnableVisualStyles();Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                if(args.Contains("--public-smoke")){Pump(()=>PublicSmoke(dir));return 0;}
                 Check(!Launcher.SafeFilename("CON.exe")&&!Launcher.SafeFilename("..\\x.exe")&&!Launcher.IsId("../x"),"legacy file and ID validation");
-                Transfers(dir).GetAwaiter().GetResult();Zip(dir);Client(Path.Combine(dir,"user"));
+                Transfers(dir).GetAwaiter().GetResult();Zip(dir);Pump(()=>Client(Path.Combine(dir,"user")));
                 Console.WriteLine(count+" verified assertions");return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
             finally{Directory.Delete(dir,true);}

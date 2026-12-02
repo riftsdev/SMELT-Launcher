@@ -1,9 +1,17 @@
 name: SMELT Launcher - Windows Setup
 on:
   workflow_dispatch:
+    inputs:
+      public_smoke:
+        description: "Verificar catálogo, capa e um download real pelo servidor oficial"
+        default: false
+        type: boolean
   push:
     branches: [main]
   pull_request:
+concurrency:
+  group: smelt-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -17,6 +25,7 @@ jobs:
         shell: cmd
         run: GERAR-INSTALADOR.cmd --ci
       - name: Exercise launcher systems
+        timeout-minutes: 3
         shell: cmd
         run: tests\run.cmd
       - name: Install, launch and uninstall the packaged client
@@ -38,6 +47,16 @@ jobs:
           } finally { if (!$app.HasExited) { $app.Kill() } }
           $p = Start-Process (Join-Path $location unins000.exe) -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
           if ($p.ExitCode -ne 0 -or (Test-Path $exe)) { throw "Uninstall failed" }
+      - name: Validate public catalog, cover and package
+        if: github.event_name == 'workflow_dispatch' && inputs.public_smoke
+        shell: cmd
+        run: tests\bin\Checks.exe --public-smoke
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.public_smoke
+        with:
+          name: Catalogo-Windows
+          path: catalogo-windows.png
+          if-no-files-found: error
       - name: Generate installer digest
         shell: pwsh
         run: |
