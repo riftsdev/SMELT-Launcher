@@ -320,7 +320,7 @@ namespace SmeltLauncher
                 for (int i = 0; i < 100 && !File.Exists(marker); i++)
                     await Task.Delay(50);
                 Check(File.Exists(marker), "explicit launch of linked local fixture");
-                Call(l, "RemoveInstallation", record.id);
+                await (Task)Call(l, "RemoveInstallation", record.id);
                 Check(File.Exists(fixture) && !Directory.Exists(Path.Combine(root, "Games", record.id)),
                       "removing external link preserves external files");
                 Directory.CreateDirectory(Path.Combine(stage, "content"));
@@ -330,7 +330,7 @@ namespace SmeltLauncher
                 Call(l, "LoadInstalls");
                 Check(Field<Dictionary<string, Installation>>(l, "installations")[record.id].Version == "0.1",
                       "managed install survives reload");
-                Call(l, "RemoveInstallation", record.id);
+                await (Task)Call(l, "RemoveInstallation", record.id);
                 Check(!Directory.Exists(Path.Combine(root, "Games", record.id)),
                       "uninstall removes managed payload and manifest");
                 Environment.SetEnvironmentVariable("SMELT_TEST_LAUNCH_MARKER", null);
@@ -384,6 +384,8 @@ namespace SmeltLauncher
                           !Launcher.IsId("../x"),
                       "legacy file and ID validation");
                 Transfers(dir).GetAwaiter().GetResult();
+                ResumeWithoutETag(Path.Combine(dir,"with-date"),true).GetAwaiter().GetResult();
+                ResumeWithoutETag(Path.Combine(dir,"with-digest"),false).GetAwaiter().GetResult();
                 Zip(dir);
                 Pump(() => Client(Path.Combine(dir, "user")));
                 Console.WriteLine(count + " verified assertions");

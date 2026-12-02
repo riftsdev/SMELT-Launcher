@@ -134,6 +134,7 @@ namespace SmeltLauncher
                 catch (IOException)
                 {
                 }
+                catch (InvalidDataException) {}
                 catch (ArgumentException)
                 {
                 }
@@ -323,15 +324,15 @@ namespace SmeltLauncher
                 SetStatus(ex.Message);
             }
         }
-        void RemoveInstallation(string id)
+        async Task RemoveInstallation(string id)
         {
             string trash = Path.Combine(GameRoot, ".remove-" + Guid.NewGuid().ToString("N"));
             Directory.Move(InstallDir(id), trash);
             installations.Remove(id);
             RenderList();
-            Packages.RemoveTree(trash);
+            await Task.Run(() => Packages.RemoveTree(trash));
         }
-        void Uninstall()
+        async Task Uninstall()
         {
             string id = installedId;
             if (id == null)
@@ -355,7 +356,7 @@ namespace SmeltLauncher
                                         item.Title + "?",
                                     "Desinstalar", MessageBoxButtons.YesNo) != DialogResult.Yes)
                     return;
-                RemoveInstallation(id);
+                await RemoveInstallation(id);
                 SetStatus("Jogo removido da biblioteca de instalados.");
             }
             catch (Exception ex)

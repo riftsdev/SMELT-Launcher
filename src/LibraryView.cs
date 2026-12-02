@@ -269,7 +269,7 @@ namespace SmeltLauncher
                                           m.Items.Add("Excluir arquivo baixado…", null, (s, e) => DeleteLocal());
                                   }
                                   if (installedId != null && !installing)
-                                      m.Items.Add("Desinstalar…", null, (s, e) => Uninstall());
+                                      m.Items.Add("Desinstalar…", null, async (s, e) => await Uninstall());
                               });
         }
         void Switch(string next)

@@ -16,7 +16,7 @@ namespace SmeltLauncher
 {
     sealed class PartialFile
     {
-        public string Version, Source, Resource, ETag, Filename;
+        public string Version, Source, Resource, ETag, Filename, Modified, OfficialHash;
     }
     sealed class Receipt
     {
@@ -61,18 +61,32 @@ namespace SmeltLauncher
                 throw new InvalidDataException("Formato não reconhecido. Use a página do jogo.");
             return name;
         }
-        internal static PartialFile LoadPartial(string metadata, string part, Game game)
+        static bool StrongTag(string raw)
+        {
+            EntityTagHeaderValue tag;
+            return EntityTagHeaderValue.TryParse(raw, out tag) && !tag.IsWeak && tag.Tag != "*";
+        }
+        static string ModifiedValidator(HttpResponseMessage response)
+        {
+            var modified = response.Content.Headers.LastModified;
+            var date = response.Headers.Date;
+            if (response.Headers.ETag != null || !modified.HasValue || !date.HasValue ||
+                (date.Value - modified.Value).TotalSeconds < 60) return null;
+            return modified.Value.ToString("R", CultureInfo.InvariantCulture);
+        }
+        internal static PartialFile LoadPartial(string metadata, string part, Game game, string expected)
         {
             if (!File.Exists(metadata) || !File.Exists(part))
                 return null;
             try
             {
                 var p = new JavaScriptSerializer().Deserialize<PartialFile>(File.ReadAllText(metadata));
-                EntityTagHeaderValue etag;
+                DateTimeOffset modified;
                 long size = new FileInfo(part).Length;
                 return p != null && size > 0 && size < MaxBytes && p.Version == game.version &&
-                               p.Source == game.links["windows"] && EntityTagHeaderValue.TryParse(p.ETag, out etag) &&
-                               !etag.IsWeak && etag.Tag != "*" && Launcher.SafeFilename(p.Filename)
+                               p.Source == game.links["windows"] && Launcher.SafeFilename(p.Filename) &&
+                               (StrongTag(p.ETag) || DateTimeOffset.TryParseExact(p.Modified, "R", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out modified) ||
+                                (Digest(expected) && String.Equals(expected,p.OfficialHash,StringComparison.OrdinalIgnoreCase)))
                            ? p
                            : null;
             }
@@ -103,7 +117,8 @@ namespace SmeltLauncher
                     if (saved != null && saved.Resource == url.GetLeftPart(UriPartial.Path))
                     {
                         req.Headers.Range = new RangeHeaderValue(offset, null);
-                        req.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(saved.ETag));
+                        if (StrongTag(saved.ETag)) req.Headers.IfRange = new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(saved.ETag));
+                        else if (saved.Modified != null) req.Headers.IfRange = new RangeConditionHeaderValue(DateTimeOffset.ParseExact(saved.Modified,"R",CultureInfo.InvariantCulture));
                     }
                     var response =
                         await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
@@ -129,11 +144,13 @@ namespace SmeltLauncher
             }
             throw new IOException("Muitos redirecionamentos.");
         }
-        static bool Matches(HttpResponseMessage r, PartialFile p, long offset)
+        static bool Matches(HttpResponseMessage r, PartialFile p, long offset, string expected)
         {
             var range = r.Content.Headers.ContentRange;
             return p != null && r.RequestMessage.RequestUri.GetLeftPart(UriPartial.Path) == p.Resource &&
-                   r.Headers.ETag != null && r.Headers.ETag.ToString() == p.ETag && range != null &&
+                   (StrongTag(p.ETag) ? (r.Headers.ETag != null && r.Headers.ETag.ToString() == p.ETag)
+                    : p.Modified != null ? ModifiedValidator(r) == p.Modified
+                    : Digest(expected) && String.Equals(expected,p.OfficialHash,StringComparison.OrdinalIgnoreCase)) && range != null &&
                    range.Unit == "bytes" && range.From == offset && range.Length.HasValue && range.Length > offset &&
                    range.To == range.Length - 1 &&
                    (!r.Content.Headers.ContentLength.HasValue ||
@@ -144,7 +161,7 @@ namespace SmeltLauncher
         {
             Directory.CreateDirectory(dir);
             string part = Path.Combine(dir, "transfer.part"), meta = Path.Combine(dir, "transfer.json");
-            var saved = LoadPartial(meta, part, game);
+            var saved = LoadPartial(meta, part, game, expected);
             if (saved == null)
                 Clear(part, meta);
             long offset = saved == null ? 0 : new FileInfo(part).Length;
@@ -153,7 +170,7 @@ namespace SmeltLauncher
                 using (var response = await Request(http, start, saved, offset, ct).ConfigureAwait(false))
                 {
                     bool append =
-                        response.StatusCode == HttpStatusCode.PartialContent && Matches(response, saved, offset);
+                        response.StatusCode == HttpStatusCode.PartialContent && Matches(response, saved, offset, expected);
                     if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable ||
                         (response.StatusCode == HttpStatusCode.PartialContent && !append))
                     {
@@ -183,13 +200,15 @@ namespace SmeltLauncher
                         Clear(part, meta);
                         throw new IOException("Arquivo fora do limite de 2 GB.");
                     }
-                    bool resumable = response.Headers.ETag != null && !response.Headers.ETag.IsWeak &&
-                                     response.Headers.ETag.Tag != "*";
+                    var tag=response.Headers.ETag;
+                    var modified=ModifiedValidator(response);
+                    bool strong=tag!=null && StrongTag(tag.ToString());
+                    bool resumable=strong || modified!=null || Digest(expected);
                     if (resumable)
                     {
                         var state = new PartialFile { Source = game.links["windows"], Version = game.version,
-                                                      Filename = name, ETag = response.Headers.ETag.ToString(),
-                                                      Resource = url.GetLeftPart(UriPartial.Path) };
+                            Filename = name, ETag = strong?tag.ToString():null, Modified=modified, OfficialHash=expected,
+                            Resource = url.GetLeftPart(UriPartial.Path) };
                         File.WriteAllText(meta, new JavaScriptSerializer().Serialize(state));
                     }
                     long received = offset, last = 0;
@@ -197,14 +216,10 @@ namespace SmeltLauncher
                     byte[] buffer = new byte[65536];
                     try
                     {
-                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false)) using (
-                            ct.Register(() => response.Dispose())) using (var file =
-                                                                              new FileStream(part,
-                                                                                             append ? FileMode.Append
-                                                                                                    : FileMode.Create,
-                                                                                             FileAccess.Write,
-                                                                                             FileShare.None, 65536,
-                                                                                             true))
+                        var mode = append ? FileMode.Append : FileMode.Create;
+                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (ct.Register(() => response.Dispose()))
+                        using (var file = new FileStream(part, mode, FileAccess.Write, FileShare.None, 65536, true))
                         {
                             while (true)
                             {
