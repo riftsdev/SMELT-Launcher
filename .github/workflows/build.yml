@@ -1,10 +1,17 @@
 name: SMELT Launcher - Windows Setup
 on:
   workflow_dispatch:
+    inputs:
+      public_smoke:
+        description: "Verificar catálogo, capa e um download real pelo servidor oficial"
+        default: false
+        type: boolean
   push:
     branches: [main]
-    paths:
-      - 'SMELT-Launcher-Setup-Alpha.zip'
+  pull_request:
+concurrency:
+  group: smelt-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -13,25 +20,52 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Extract official source package
-        shell: pwsh
-        run: |
-          if (!(Test-Path 'SMELT-Launcher-Setup-Alpha.zip')) { throw 'Upload SMELT-Launcher-Setup-Alpha.zip to repository root first.' }
-          Expand-Archive -Path 'SMELT-Launcher-Setup-Alpha.zip' -DestinationPath source
-          if (!(Test-Path source/GERAR-INSTALADOR.cmd)) { throw 'Invalid source package.' }
-      - name: Build Windows installer
-        working-directory: source
+      - name: Compile launcher and build per-user installer
+        working-directory: src
         shell: cmd
         run: GERAR-INSTALADOR.cmd --ci
-      - name: Generate SHA256 checksum
+      - name: Exercise launcher systems
+        timeout-minutes: 3
+        shell: cmd
+        run: tests\run.cmd
+      - name: Install, launch and uninstall the packaged client
         shell: pwsh
         run: |
-          $hash = (Get-FileHash source/release/SMELT-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  SMELT-Setup.exe" | Set-Content source/release/SHA256.txt -Encoding ascii
+          $ErrorActionPreference = 'Stop'
+          $location = Join-Path $env:RUNNER_TEMP SmeltInstall
+          $p = Start-Process src/release/SMELT-Setup.exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$location`"") -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Setup: $($p.ExitCode)" }
+          $exe = Join-Path $location SMELT-Launcher.exe
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash src/dist/SMELT-Launcher.exe).Hash) { throw "Installed executable differs" }
+          $app = Start-Process $exe -PassThru
+          try {
+            if (!$app.WaitForInputIdle(20000)) { throw "No message loop" }
+            Start-Sleep -Seconds 2
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw "Launcher failed to open" }
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw "Launcher failed to close" }
+          } finally { if (!$app.HasExited) { $app.Kill() } }
+          $p = Start-Process (Join-Path $location unins000.exe) -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Test-Path $exe)) { throw "Uninstall failed" }
+      - name: Validate public catalog, cover and package
+        if: github.event_name == 'workflow_dispatch' && inputs.public_smoke
+        shell: cmd
+        run: tests\bin\Checks.exe --public-smoke
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.public_smoke
+        with:
+          name: Catalogo-Windows
+          path: catalogo-windows.png
+          if-no-files-found: error
+      - name: Generate installer digest
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash src/release/SMELT-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  SMELT-Setup.exe" | Set-Content src/release/SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: SMELT-Setup-Windows
           path: |
-            source/release/SMELT-Setup.exe
-            source/release/SHA256.txt
+            src/release/SMELT-Setup.exe
+            src/release/SHA256.txt
           if-no-files-found: error
