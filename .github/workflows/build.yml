@@ -1,0 +1,37 @@
+name: SMELT Launcher - Windows Setup
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'SMELT-Launcher-Setup-Alpha.zip'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract official source package
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'SMELT-Launcher-Setup-Alpha.zip')) { throw 'Upload SMELT-Launcher-Setup-Alpha.zip to repository root first.' }
+          Expand-Archive -Path 'SMELT-Launcher-Setup-Alpha.zip' -DestinationPath source
+          if (!(Test-Path source/GERAR-INSTALADOR.cmd)) { throw 'Invalid source package.' }
+      - name: Build Windows installer
+        working-directory: source
+        shell: cmd
+        run: GERAR-INSTALADOR.cmd --ci
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash source/release/SMELT-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  SMELT-Setup.exe" | Set-Content source/release/SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMELT-Setup-Windows
+          path: |
+            source/release/SMELT-Setup.exe
+            source/release/SHA256.txt
+          if-no-files-found: error
