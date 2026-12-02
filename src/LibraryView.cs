@@ -9,8 +9,8 @@ namespace SmeltLauncher {
     sealed partial class Launcher {
         readonly Font iconFont=new Font("Segoe MDL2 Assets",13);
         string installedId;
-        Label details;
-        Button options;
+        string details;
+        Button options,profileButton;
         static Label LabelOf(string text,int size,bool bold) {
             return new Label { Text=text,AutoEllipsis=true,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,
                 ForeColor=bold?Color.White:PaintKit.Soft,Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular),Margin=Padding.Empty };
@@ -45,12 +45,12 @@ namespace SmeltLauncher {
             Nav(rail,"refresh","\ue72c","Atualizar loja",async()=>await RefreshCatalog());
             economy=new CheckBox{Text="Modo econômico",ForeColor=PaintKit.Soft,Dock=DockStyle.Fill,Checked=File.Exists(Path.Combine(root,"economy"))};
             art.Economy=economy.Checked;side.Controls.Add(economy,0,2);
-            var profile=Btn("Minha conta  ↗",()=>ProfileMenu());profile.Dock=DockStyle.Fill;side.Controls.Add(profile,0,3);
+            var profile=Btn("Minha conta  ↗",()=>ProfileMenu());profileButton=profile;profile.Dock=DockStyle.Fill;side.Controls.Add(profile,0,3);
             var main=Stack(54,39,152,37,-1,46,45); main.Padding=new Padding(20,6,18,8);shell.Controls.Add(main,1,0);
             var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,Margin=Padding.Empty};
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             account=LabelOf("Perfil local",11,true);top.Controls.Add(account,0,0);connect=Btn("Conectar conta",async()=>await Pair());sync=Btn("Sincronizar",async()=>await Sync(true));
-            disconnect=Btn("Desconectar",async()=>await Disconnect());top.Controls.Add(connect,1,0);top.Controls.Add(sync,2,0);main.Controls.Add(top,0,0);
+            top.Controls.Add(connect,1,0);top.Controls.Add(sync,2,0);main.Controls.Add(top,0,0);
             var bar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,47));
             section=LabelOf("Loja",18,true);bar.Controls.Add(section,0,0);
@@ -64,21 +64,20 @@ namespace SmeltLauncher {
             download=Btn("Baixar para Windows",async()=>await Download(),true);install=Btn("Instalar…",async()=>await Install(),true);
             play=Btn("Jogar",()=>LaunchInstalled(),true);web=Btn("Página do jogo ↗",()=>{if(selected!=null)Browser(BaseUrl+"/jogo/"+Uri.EscapeDataString(selected.id));});
             cancel=Btn("Cancelar download",()=>{if(cancellation!=null)cancellation.Cancel();});options=Btn("Opções ▾",()=>GameMenu());
-            openFolder=Btn("Abrir pasta",()=>BrowserFolder(RecordDir(local)));remove=Btn("Excluir download",DeleteLocal);uninstall=Btn("Desinstalar…",Uninstall);
             foreach(var b in new[]{play,install,download,web,options,cancel})actions.Controls.Add(b);
             var foot=Stack(4,-1);progress=new ProgressBar{Dock=DockStyle.Fill,Maximum=100,Margin=Padding.Empty};foot.Controls.Add(progress,0,0);
             status=LabelOf("Consultando catálogo oficial…",9,false);foot.Controls.Add(status,0,1);main.Controls.Add(foot,0,6);
-            pairCode=LabelOf("",9,false);pairCode.ForeColor=PaintKit.Accent;pairCode.TextChanged+=(s,e)=>{if(pairCode.Text.Length>0)account.Text=pairCode.Text;};
-            details=LabelOf("",10,false);
+
+            details="";
             economy.CheckedChanged+=(s,e)=>{art.Economy=economy.Checked;try{var f=Path.Combine(root,"economy");if(art.Economy)File.WriteAllText(f,"1");else File.Delete(f);}catch(IOException ex){SetStatus(ex.Message);}grid.Invalidate();hero.Invalidate();};
             art.Changed+=()=>{grid.Invalidate();hero.Invalidate();};Switch("store");
-            FormClosed+=(s,e)=>{foreach(var b in new[]{openFolder,remove,uninstall,disconnect})b.Dispose();details.Dispose();pairCode.Dispose();iconFont.Dispose();};
+            FormClosed+=(s,e)=>{iconFont.Dispose();};
         }
-        void Menu(Control owner,Action<ContextMenuStrip> fill) {
+        void ShowMenu(Control owner,Action<ContextMenuStrip> fill) {
             var m=new ContextMenuStrip();fill(m);m.Closed+=(s,e)=>m.Dispose();m.Show(owner,new Point(0,owner.Height));
         }
         void ProfileMenu() {
-            Menu(navigation["community"],m=>{
+            ShowMenu(profileButton,m=>{
                 m.Items.Add("Conta SMELT",null,(s,e)=>Browser(BaseUrl+"/conta"));
                 if(player!=null)m.Items.Add("Perfil público",null,(s,e)=>Browser(BaseUrl+"/perfil/"+Uri.EscapeDataString(player.username)));
                 m.Items.Add("Gerenciar dispositivos",null,(s,e)=>Browser(BaseUrl+"/launcher"));m.Items.Add("Publicar jogo",null,(s,e)=>Browser(BaseUrl+"/publicar"));
@@ -90,8 +89,8 @@ namespace SmeltLauncher {
                 Browser(BaseUrl+"/conta");
         }
         void GameMenu() {
-            Menu(options,m=>{
-                if(!String.IsNullOrEmpty(details.Text))m.Items.Add("Detalhes",null,(s,e)=>MessageBox.Show(details.Text,"SMELT"));
+            ShowMenu(options,m=>{
+                if(!String.IsNullOrEmpty(details))m.Items.Add("Detalhes",null,(s,e)=>MessageBox.Show(details,"SMELT"));
                 if(local!=null){if(installedId==null&&!installing&&cancellation==null)m.Items.Add("Vincular executável já instalado…",null,(s,e)=>{try{LinkExisting(local);}catch(Exception ex){SetStatus(ex.Message);}});
                     m.Items.Add("Abrir pasta do download",null,(s,e)=>BrowserFolder(RecordDir(local)));
                     if(cancellation==null&&!installing)m.Items.Add("Excluir arquivo baixado…",null,(s,e)=>DeleteLocal());}
@@ -134,8 +133,8 @@ namespace SmeltLauncher {
             string summary=c==null?(view=="library"||view=="favorites"?"Conecte a conta e sincronize sua coleção.":"Nenhum jogo para exibir."):
                 String.IsNullOrWhiteSpace(selected==null?null:selected.genre)?c.Subtitle:selected.genre+"  /  "+c.Subtitle;
             hero.SelectCard(c,c==null?section.Text.ToUpperInvariant():view=="store"?"EM DESTAQUE":section.Text.ToUpperInvariant(),summary);
-            details.Text=selected==null?"":selected.description;
-            if(local!=null)details.Text+="\n\n"+local.filename+"  ·  "+SizeText(local.bytes)+"\n"+local.date+"\nSHA-256 "+(String.IsNullOrEmpty(local.officialHash)?"local":"verificado")+"\n"+local.sha256;
+            details=selected==null?"":selected.description;
+            if(local!=null)details+="\n\n"+local.filename+"  ·  "+SizeText(local.bytes)+"\n"+local.date+"\nSHA-256 "+(String.IsNullOrEmpty(local.officialHash)?"local":"verificado")+"\n"+local.sha256;
             UpdateButtons();
         }
         void UpdateButtons() {

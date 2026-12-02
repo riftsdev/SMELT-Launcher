@@ -5,6 +5,10 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+using System.ComponentModel;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -79,9 +83,16 @@ namespace SmeltLauncher {
             catch(Exception e){SetStatus("Falha no download: "+e.Message);}
             finally{progress.Style=ProgressBarStyle.Continuous;cancellation.Dispose();cancellation=null;UpdateButtons();if(closing)Close();}
         }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+        internal static FileStream ZoneStream(string path, bool write) {
+            var handle=CreateFile(path+":Zone.Identifier",write?0x40000000u:0x80000000u,1,IntPtr.Zero,write?2u:3u,0,IntPtr.Zero);
+            if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new IOException("Falha ao acessar a marca de origem do Windows.",new Win32Exception(error));}
+            return new FileStream(handle,write?FileAccess.Write:FileAccess.Read);
+        }
         internal static void MarkInternet(string path) {
             // Keep Windows attachment provenance for both downloaded and extracted files.
-            File.WriteAllText(path+":Zone.Identifier","[ZoneTransfer]\r\nZoneId=3\r\n");
+            using(var stream=ZoneStream(path,true))using(var writer=new StreamWriter(stream,Encoding.ASCII))writer.Write("[ZoneTransfer]\r\nZoneId=3\r\n");
         }
     }
 }

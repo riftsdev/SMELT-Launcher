@@ -26,7 +26,7 @@ namespace SmeltLauncher {
     static class Checks {
         static int count;
         static void Check(bool ok,string label){if(!ok)throw new Exception("FAILED: "+label);Console.WriteLine("PASS "+label);count++;}
-        static void Reject(Action fn,string label){try{fn();}catch(IOException){Check(true,label);return;}throw new Exception("Accepted: "+label);}
+        static void Reject(Action fn,string label){try{fn();}catch(InvalidDataException){Check(true,label);return;}throw new Exception("Accepted: "+label);}
         static T Field<T>(Launcher l,string name){return (T)typeof(Launcher).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(l);}
         static object Call(Launcher l,string name,params object[] args){return typeof(Launcher).GetMethod(name,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(l,args);}
         static readonly Uri start=new Uri("https://store.example/download/test/windows");
@@ -78,7 +78,7 @@ namespace SmeltLauncher {
             using(var z=ZipFile.Open(zip,ZipArchiveMode.Create))using(var w=new StreamWriter(z.CreateEntry("bin/game.exe").Open()))w.Write("fixture");
             Packages.Extract(zip,outdir);
             Check(File.ReadAllText(Path.Combine(outdir,"bin","game.exe"))=="fixture","portable package extraction");
-            Check(File.ReadAllText(Path.Combine(outdir,"bin","game.exe:Zone.Identifier")).Contains("ZoneId=3"),"Windows internet zone preserved");
+            using(var reader=new StreamReader(Launcher.ZoneStream(Path.Combine(outdir,"bin","game.exe"),false)))Check(reader.ReadToEnd().Contains("ZoneId=3"),"Windows internet zone preserved");
             File.Delete(zip);using(var z=ZipFile.Open(zip,ZipArchiveMode.Create))z.CreateEntry("../outside.exe");
             Reject(()=>Packages.Extract(zip,outdir),"archive traversal rejected");
             Packages.RemoveTree(outdir);Check(!Directory.Exists(outdir),"managed uninstall");
